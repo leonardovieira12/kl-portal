@@ -100,16 +100,45 @@ def clean():
             if PENDING[k]['until']<now():PENDING.pop(k,None)
         for k in list(SESSIONS):
             if SESSIONS[k]['until']<now() and not SESSIONS[k].get('busy'):SESSIONS.pop(k,None)
+def drive_diagnostic(e):
+    # Only report recognized machine-readable reasons. Do not log Google's raw response.
+    reasons=set()
+    try:
+        payload=json.loads(e.read(65536))
+        err=payload.get('error',{})
+        if isinstance(err,dict):
+            for item in err.get('errors',[])+err.get('details',[]):
+                if isinstance(item,dict) and isinstance(item.get('reason'),str):
+                    reasons.add(item['reason'])
+            if isinstance(err.get('status'),str):reasons.add(err['status'])
+        elif isinstance(err,str):reasons.add(err)
+    except Exception:pass
+    options=[
+        (('SERVICE_DISABLED','accessNotConfigured','serviceDisabled'),'SERVICE_DISABLED','Ative a Google Drive API no mesmo projeto das credenciais OAuth (144677263810).'),
+        (('ACCESS_TOKEN_SCOPE_INSUFFICIENT','insufficientPermissions'),'ACCESS_TOKEN_SCOPE_INSUFFICIENT','Reconecte o Drive e permita o acesso de leitura solicitado.'),
+        (('domainPolicy','ORG_RESTRICTION_VIOLATION','ACCESS_BLOCKED_BY_ADMIN'),'domainPolicy','Uma politica da conta ou organizacao bloqueia o acesso ao Drive.'),
+        (('insufficientFilePermissions','appNotAuthorizedToFile','fileNotDownloadable','cannotDownloadFile'),'filePermission','Verifique se a conta tem permissao de leitura e download do arquivo.'),
+        (('rateLimitExceeded','userRateLimitExceeded','RATE_LIMIT_EXCEEDED','dailyLimitExceeded','quotaExceeded','RESOURCE_EXHAUSTED'),'rateLimitExceeded','Limite do Google atingido; tente novamente mais tarde.'),
+        (('invalid_grant','authError','UNAUTHENTICATED'),'authError','Reconecte a conta Google para obter nova autorizacao.'),
+        (('BILLING_DISABLED','billingNotEnabled'),'BILLING_DISABLED','Verifique o estado do projeto no Google Cloud; nao contrate nada para este teste.'),
+        (('CONSUMER_INVALID','PROJECT_INVALID','CONSUMER_SUSPENDED'),'projectRestriction','Verifique o estado e a configuracao do projeto Google Cloud.')
+    ]
+    for keys,code,hint in options:
+        if reasons.intersection(keys):return code,hint
+    return 'PERMISSION_DENIED' if e.code==403 else 'HTTP_ERROR','Verifique a API, as permissoes e o projeto; o Google nao informou um motivo reconhecido.'
+
 def run_sync(s):
     if not WORKER.acquire(blocking=False):
         with LOCK:s['busy']=False;s['status']='Servidor ocupado; tente novamente.'
         return
+    phase='consulta de pastas'
     try:
         if not s.get('folder'):
             fs=list_drive(s,"trashed = false and mimeType = 'application/vnd.google-apps.folder' and name = 'Takeout'")
             if len(fs)==1:s['folder']=fs[0]['id']
             else:raise ValueError('Configure o link ou ID da pasta Takeout.')
         folder=s['folder']
+        phase='listagem de arquivos'
         files=list_drive(s,"trashed = false and '"+folder+"' in parents and (mimeType = 'application/zip' or name contains '.zip')")
         found=0;count=0
         for f in files:
@@ -122,6 +151,7 @@ def run_sync(s):
                 with LOCK:
                     s['imports'].insert(0,{'name':f['name']+' (acima de 100 MiB)','created':iso(),'added':0,'duplicates':0,'skipped':1});s['processed'].add(fid)
                 continue
+            phase='download do ZIP'
             token=access(s)
             with tempfile.TemporaryFile() as dest:
                 with urlopen(Request('https://www.googleapis.com/drive/v3/files/'+quote(fid,safe='')+'?alt=media',headers={'Authorization':'Bearer '+token}),timeout=45) as response:
@@ -138,7 +168,9 @@ def run_sync(s):
                 s['processed'].add(fid);s['imports'].insert(0,{'name':f['name'],'created':iso(),'added':a,'duplicates':d,'skipped':b})
         with LOCK:s['status']=f'Verificação concluída: {found} ZIP(s) encontrados; {len(s["photos"])} fotos no acervo.'
     except HTTPError as e:
-        with LOCK:s['status']=f'Google Drive retornou HTTP {e.code}. Verifique API, permissões e conexão.'
+        code,hint=drive_diagnostic(e)
+        print(f'FamilyFlow Drive diagnostic: HTTP {e.code} | {phase} | {code}',flush=True)
+        with LOCK:s['status']=f'Google Drive HTTP {e.code} [{code}] — {phase}. {hint}'
     except (ValueError,zipfile.BadZipFile) as e:
         with LOCK:s['status']=str(e)[:180]
     except Exception:
@@ -296,7 +328,12 @@ def selftest():
     assert import_zip(s,b)==(1,1,0)
     assert len(s['photos'])==1 and next(iter(s['photos'].values()))['taken'].startswith('2023')
     assert not is_photo_path('../Google Photos/test.jpg')
-    print('FamilyFlow offline ZIP tests passed',flush=True)
+    for reason,expected in [('SERVICE_DISABLED','SERVICE_DISABLED'),('ACCESS_TOKEN_SCOPE_INSUFFICIENT','ACCESS_TOKEN_SCOPE_INSUFFICIENT'),('rateLimitExceeded','rateLimitExceeded'),('unknown','PERMISSION_DENIED')]:
+        body=io.BytesIO(json.dumps({'error':{'details':[{'reason':reason}],'message':'private raw response'}}).encode())
+        e=HTTPError('https://www.googleapis.com/drive/v3/files',403,'Forbidden',{},body)
+        code,hint=drive_diagnostic(e)
+        assert code==expected and 'private raw response' not in hint
+    print('FamilyFlow offline ZIP and Drive diagnostics tests passed',flush=True)
 
 if __name__=='__main__':
     if '--selftest' in sys.argv:selftest()
