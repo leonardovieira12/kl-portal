@@ -1,7 +1,2 @@
-# FamilyFlow — PWA de testes
-
-Versão de demonstração pública, sem credenciais nem dados pessoais. Reutiliza o serviço gratuito kl-portal. Não acessa o Google Drive, não recebe ZIPs e não envia imagens ao servidor; a seleção de imagens funciona apenas no navegador. O backend completo do protótipo local não faz parte desta implantação. Para ativar importação real, migrar o backend FastAPI original para armazenamento persistente e configurar OAuth, permissões e política de privacidade. Nunca publicar credenciais no repositório.
-
-Executar: python make_icons.py && python server.py
-
-Backup: branch backup/kl-portal-before-familyflow-20261207.
+# FamilyFlow — Google test PWA
+OAuth web server (PKCE, state, secure session cookie), separate read-only Drive consent, in-memory private sessions (2 hours), no permanent storage. Use only a dedicated test account and configure only Google Photos Takeout. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI in Render; never commit secrets. Exact redirect: https://kl-portal.onrender.com/auth/google/callback. Enable Drive API and add test users. Limits: 100 MiB ZIP, 8 MiB image, 40 MiB per session, 500 photos, 4 sessions; JPEG/PNG/GIF/WebP only. Automatic check every five minutes while instance is awake and session valid. Photos and tokens disappear on restart/logout. Family sharing is not implemented in this test. Build runs offline ZIP/dedup/date tests. No photo content is logged or stored in browser cache.
