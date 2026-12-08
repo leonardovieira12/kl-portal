@@ -1,7 +1,0 @@
-node_modules/
-**/node_modules/
-beauty/dist/
-bin/
-.env
-*.log
-mercado/klsistemas-test
